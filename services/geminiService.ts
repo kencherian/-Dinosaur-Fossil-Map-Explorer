@@ -6,10 +6,9 @@ const blueprintCache: Record<string, string> = {};
 const textDataCache: Record<string, DinosaurDatabaseEntry> = {};
 
 /**
- * Generic retry wrapper for transient network/API issues.
- * Quota-exhausted errors with 0-limit or 404s are failed immediately to prevent UI lag.
+ * Generic retry wrapper for API calls to handle quota limits and transient errors.
  */
-const withRetry = async <T>(fn: () => Promise<T>, maxRetries = 2, initialDelay = 1200): Promise<T> => {
+const withRetry = async <T>(fn: () => Promise<T>, maxRetries = 4, initialDelay = 4000): Promise<T> => {
   let lastError: any;
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
@@ -17,28 +16,18 @@ const withRetry = async <T>(fn: () => Promise<T>, maxRetries = 2, initialDelay =
     } catch (error: any) {
       lastError = error;
       const errorMsg = error?.message?.toLowerCase() || "";
-      
-      const isPermanentError =
-        errorMsg.includes("limit: 0") ||
-        errorMsg.includes("per day") ||
-        errorMsg.includes("daily") ||
-        errorMsg.includes("404") ||
-        errorMsg.includes("not_found") ||
-        errorMsg.includes("no longer available");
-
-      // Never retry permanent or daily-quota exhausted errors
-      if (isPermanentError) {
-        throw error;
-      }
-
-      const isTransientError =
+      const isQuotaError =
         errorMsg.includes("429") ||
         error?.status === 429 ||
-        errorMsg.includes("exhausted");
+        errorMsg.includes("exhausted") ||
+        errorMsg.includes("quota");
 
-      if (isTransientError && attempt < maxRetries - 1) {
-        const delay = initialDelay * (attempt + 1);
-        console.warn(`Transient rate limit hit. Brief pause (${delay}ms) before attempt ${attempt + 2}...`);
+      if (isQuotaError && attempt < maxRetries - 1) {
+        const jitter = Math.random() * 2000;
+        const delay = initialDelay * Math.pow(3, attempt) + jitter;
+        console.warn(
+          `Quota reached (429). Retrying in ${Math.round(delay)}ms (Attempt ${attempt + 1}/${maxRetries})...`
+        );
         await new Promise((resolve) => setTimeout(resolve, delay));
         continue;
       }
@@ -57,53 +46,36 @@ export const generateLiveDinosaurData = async (query: string): Promise<DinosaurD
     return textDataCache[normalizedQuery];
   }
 
-  // Pre-check local DB for instantaneous initial load and reliability
-  const localMatch = DINOSAUR_DB.find((d) => d.name.toLowerCase() === normalizedQuery);
-
-  try {
-    const data = await withRetry(async () => {
-      const response = await fetch("/api/dinosaur-data", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query }),
-      });
-
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.error || `HTTP error ${response.status}`);
-      }
-
-      const result = await response.json();
-      if (result?.data) {
-        textDataCache[normalizedQuery] = result.data as DinosaurDatabaseEntry;
-        return result.data as DinosaurDatabaseEntry;
-      }
-      return null;
+  return withRetry(async () => {
+    const response = await fetch("/api/dinosaur-data", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query }),
     });
 
-    if (data) return data;
-  } catch (err: any) {
-    console.warn(`[Client] Live dinosaur data fetch notice for "${query}":`, err?.message || err);
-  }
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(errData.error || `HTTP error ${response.status}`);
+    }
 
-  // If live fetch was unsuccessful, use verified local database entry
-  if (localMatch) {
-    textDataCache[normalizedQuery] = localMatch;
-    return localMatch;
-  }
-
-  return null;
+    const result = await response.json();
+    if (result?.data) {
+      textDataCache[normalizedQuery] = result.data as DinosaurDatabaseEntry;
+      return result.data as DinosaurDatabaseEntry;
+    }
+    return null;
+  });
 };
 
 /**
  * GEMINI API (with local fallback): Finds site markers for a specific dinosaur.
  */
 export const fetchSitesForQuery = async (query: string): Promise<SiteMarker[]> => {
-  let dino: DinosaurDatabaseEntry | null = null;
+  let dino = null;
   try {
     dino = await generateLiveDinosaurData(query);
   } catch (err) {
-    console.warn("Live data fetch notice, using verified local repository", err);
+    console.error("Live data fetch failed, using fallback", err);
   }
 
   if (!dino) {
@@ -116,7 +88,7 @@ export const fetchSitesForQuery = async (query: string): Promise<SiteMarker[]> =
     name: site.name,
     lat: site.coordinates.lat,
     lng: site.coordinates.lng,
-    id: `${dino!.name.replace(/\s/g, "-")}-${index}`,
+    id: `${dino.name.replace(/\s/g, "-")}-${index}`,
   }));
 };
 
@@ -124,11 +96,11 @@ export const fetchSitesForQuery = async (query: string): Promise<SiteMarker[]> =
  * GEMINI API (with local fallback): Retrieves full PaleoData for a site/dino combo.
  */
 export const fetchPaleoData = async (siteName: string, speciesName: string): Promise<PaleoData | null> => {
-  let dino: DinosaurDatabaseEntry | null = null;
+  let dino = null;
   try {
     dino = await generateLiveDinosaurData(speciesName);
   } catch (err) {
-    console.warn("Live data fetch notice, using verified local repository", err);
+    console.error("Live data fetch failed, using fallback", err);
   }
 
   if (!dino) {
@@ -150,34 +122,24 @@ export const fetchPaleoData = async (siteName: string, speciesName: string): Pro
   };
 };
 
-let clientImageQuotaExhausted = false;
-
 /**
- * GEMINI API (Server-side proxy): Generates a technical scientific illustration or photoreal reconstruction.
+ * GEMINI API (Server-side proxy): Generates a technical scientific illustration.
  */
-export const generateTaxaBlueprint = async (taxaName: string, forceRetry = false): Promise<string | null> => {
+export const generateTaxaBlueprint = async (taxaName: string): Promise<string | null> => {
   if (blueprintCache[taxaName]) {
     return blueprintCache[taxaName];
   }
 
-  if (forceRetry) {
-    clientImageQuotaExhausted = false;
-  }
-
-  // If quota is exhausted on the free tier, seamlessly serve field sketch without triggering API calls
-  if (clientImageQuotaExhausted) {
-    return null;
-  }
-
-  try {
+  return withRetry(async () => {
     const response = await fetch("/api/taxa-blueprint", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ taxaName, forceRetry }),
+      body: JSON.stringify({ taxaName }),
     });
 
     if (!response.ok) {
-      return null;
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(errData.error || `HTTP error ${response.status}`);
     }
 
     const result = await response.json();
@@ -185,13 +147,6 @@ export const generateTaxaBlueprint = async (taxaName: string, forceRetry = false
       blueprintCache[taxaName] = result.url;
       return result.url;
     }
-
-    if (result?.quotaExceeded) {
-      clientImageQuotaExhausted = true;
-    }
-
     return null;
-  } catch {
-    return null;
-  }
+  });
 };

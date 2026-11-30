@@ -4,8 +4,6 @@ import { PaleoData, SiteMarker } from './types';
 import { DINOSAUR_DB } from './data/dinosaurData';
 import MapCanvas from './components/MapCanvas';
 import { TechIcon, DinoIcon } from './components/Icons';
-import { DinosaurBlueprint } from './components/DinosaurBlueprint';
-import ClimateRadarChart from './components/ClimateRadarChart';
 import { 
   Loader2, 
   Map as MapIcon, 
@@ -29,8 +27,12 @@ import {
   Clock,
   ShieldAlert,
   Leaf,
-  MapPin
+  MapPin,
+  Swords,
+  Shovel
 } from 'lucide-react';
+import { DinoComparisonModal } from './components/DinoComparisonModal';
+import { DigSiteSimulatorModal } from './components/DigSiteSimulatorModal';
 
 const TAXA = DINOSAUR_DB.map(d => d.name);
 
@@ -46,24 +48,28 @@ const App: React.FC = () => {
   const [activeQuery, setActiveQuery] = useState('');
   const [activeTab, setActiveTab] = useState<TabType>('overview');
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [selectedPeriod, setSelectedPeriod] = useState<string>('All');
+  const [isComparisonOpen, setIsComparisonOpen] = useState(false);
+  const [isDigSimulatorOpen, setIsDigSimulatorOpen] = useState(false);
   
   const currentBlueprintTaxa = useRef<string | null>(null);
 
-  const updateBlueprint = async (taxa: string, force = false) => {
-    if (currentBlueprintTaxa.current === taxa && imgLoading && !force) return;
+  const updateBlueprint = async (taxa: string) => {
+    if (currentBlueprintTaxa.current === taxa && imgLoading) return;
     
     currentBlueprintTaxa.current = taxa;
     setImgLoading(true);
     setImgError(false);
     
     try {
-      const img = await generateTaxaBlueprint(taxa, force);
+      const img = await generateTaxaBlueprint(taxa);
       if (currentBlueprintTaxa.current === taxa) {
         setBlueprintImage(img);
       }
-    } catch {
+    } catch (err) {
+      console.error("Blueprint generation failed", err);
       if (currentBlueprintTaxa.current === taxa) {
-        setBlueprintImage(null);
+        setImgError(true);
       }
     } finally {
       if (currentBlueprintTaxa.current === taxa) {
@@ -157,34 +163,84 @@ const App: React.FC = () => {
             </div>
           </div>
 
-          {/* Taxa Selection Course Pills */}
-          <div className="flex items-center gap-2 flex-none">
-            {TAXA.map((t, idx) => {
-              const isActive = activeQuery === t;
-              const pillColors = [
-                'hover:border-emerald-500 hover:text-emerald-800',
-                'hover:border-amber-500 hover:text-amber-800',
-                'hover:border-sky-500 hover:text-sky-800',
-                'hover:border-rose-500 hover:text-rose-800',
-                'hover:border-purple-500 hover:text-purple-800',
-                'hover:border-teal-500 hover:text-teal-800'
-              ];
-              const activeBg = 'bg-park-tree text-white border-park-tree shadow-xs font-bold scale-[1.03]';
-              const inactiveBg = 'bg-white/80 border-park-card-border text-park-ink-muted hover:bg-white ' + pillColors[idx % pillColors.length];
+          {/* Period Filter & Taxa Selection Pills */}
+          <div className="flex flex-col gap-1.5 flex-none">
+            {/* Period Filter Badges */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-rounded font-extrabold text-park-ink-muted uppercase mr-1">Epoch:</span>
+              {['All Epochs', 'Late Cretaceous', 'Late Jurassic'].map((p) => {
+                const isSel = selectedPeriod === p;
+                return (
+                  <button
+                    key={p}
+                    onClick={() => setSelectedPeriod(p)}
+                    className={`px-2.5 py-0.5 rounded-md text-[10px] font-rounded font-bold border transition-all ${
+                      isSel 
+                        ? 'bg-park-tree text-white border-park-tree shadow-xs' 
+                        : 'bg-white/60 text-park-ink-muted border-park-card-border hover:bg-white'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                );
+              })}
+            </div>
 
-              return (
-                <button 
-                  key={t} 
-                  onClick={() => handleQuerySelect(t)}
-                  className={`px-3.5 py-1.5 rounded-full text-[11px] font-rounded tracking-wide border transition-all duration-200 ${
-                    isActive ? activeBg : inactiveBg
-                  }`}
-                >
-                  <span>{t}</span>
-                </button>
-              );
-            })}
+            {/* Taxa Pills */}
+            <div className="flex items-center gap-2">
+              {TAXA
+                .filter(t => {
+                  if (selectedPeriod === 'All Epochs') return true;
+                  const entry = DINOSAUR_DB.find(d => d.name === t);
+                  return entry?.sites.some(s => s.geologicalContext.period.toLowerCase().includes(selectedPeriod.toLowerCase()));
+                })
+                .map((t, idx) => {
+                  const isActive = activeQuery === t;
+                  const pillColors = [
+                    'hover:border-emerald-500 hover:text-emerald-800',
+                    'hover:border-amber-500 hover:text-amber-800',
+                    'hover:border-sky-500 hover:text-sky-800',
+                    'hover:border-rose-500 hover:text-rose-800',
+                    'hover:border-purple-500 hover:text-purple-800',
+                    'hover:border-teal-500 hover:text-teal-800'
+                  ];
+                  const activeBg = 'bg-park-tree text-white border-park-tree shadow-xs font-bold scale-[1.03]';
+                  const inactiveBg = 'bg-white/80 border-park-card-border text-park-ink-muted hover:bg-white ' + pillColors[idx % pillColors.length];
+
+                  return (
+                    <button 
+                      key={t} 
+                      onClick={() => handleQuerySelect(t)}
+                      className={`px-3.5 py-1.5 rounded-full text-[11px] font-rounded tracking-wide border transition-all duration-200 ${
+                        isActive ? activeBg : inactiveBg
+                      }`}
+                    >
+                      <span>{t}</span>
+                    </button>
+                  );
+                })}
+            </div>
           </div>
+        </div>
+
+        {/* Header Action Buttons */}
+        <div className="px-6 flex items-center gap-2 border-l border-park-card-border shrink-0">
+          <button
+            onClick={() => setIsComparisonOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-rounded font-bold bg-white border border-park-card-border text-park-tree hover:bg-park-land/20 transition-all shadow-xs"
+            title="Compare Specimen Stats"
+          >
+            <Swords size={14} className="text-amber-600" />
+            <span>Compare</span>
+          </button>
+          <button
+            onClick={() => setIsDigSimulatorOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-rounded font-bold bg-park-tree text-white hover:bg-park-tree/90 transition-all shadow-xs"
+            title="Interactive Fossil Dig Simulator"
+          >
+            <Shovel size={14} className="text-amber-400" />
+            <span>Dig Site</span>
+          </button>
         </div>
       </header>
 
@@ -270,19 +326,45 @@ const App: React.FC = () => {
                 </div>
               </div>
 
-              {/* Scientific Specimen Blueprint & Field Sketch */}
-              <DinosaurBlueprint
-                taxaName={activeQuery}
-                blueprintImage={blueprintImage}
-                imgLoading={imgLoading}
-                imgError={imgError}
-                onRetry={() => {
-                  currentBlueprintTaxa.current = null;
-                  updateBlueprint(activeQuery, true);
-                }}
-                metadata={selectedSite.metadata}
-                stats={selectedSite.stats}
-              />
+              {/* AI Blueprint / Field Sketch Container */}
+              <div className="p-3 bg-[#ffffff] rounded-2xl border border-park-card-border shadow-xs flex flex-col items-center justify-center min-h-[260px] relative overflow-hidden">
+                {imgLoading ? (
+                  <div className="flex flex-col items-center gap-2 py-12">
+                      <Loader2 className="animate-spin text-park-accent-green" size={28} />
+                      <span className="text-[11px] font-rounded font-bold text-park-ink-muted animate-pulse">
+                        Generating paleontological reconstruction...
+                      </span>
+                  </div>
+                ) : imgError ? (
+                  <div className="flex flex-col items-center gap-2 p-6 text-center">
+                    <AlertCircle size={24} className="text-rose-500" />
+                    <div className="text-[11px] font-rounded font-bold text-rose-700">
+                      Illustration generation limit reached
+                    </div>
+                    <button 
+                      onClick={() => {
+                          currentBlueprintTaxa.current = null;
+                          updateBlueprint(activeQuery);
+                      }}
+                      className="flex items-center gap-1.5 px-3.5 py-1.5 bg-park-card-muted border border-park-card-border rounded-xl text-[11px] font-rounded font-bold text-park-tree hover:bg-park-land/20 transition-colors"
+                    >
+                      <RotateCcw size={13} /> Retry Reconstruction
+                    </button>
+                  </div>
+                ) : blueprintImage ? (
+                  <div className="relative w-full h-full flex items-center justify-center bg-[#ffffff] rounded-xl overflow-hidden py-1">
+                    <img 
+                      src={blueprintImage} 
+                      alt={`${activeQuery} illustration`}
+                      className="max-h-72 w-full object-contain rounded-xl bg-[#ffffff]" 
+                    />
+                  </div>
+                ) : (
+                  <div className="text-[11px] font-rounded text-park-ink-muted py-12 font-semibold">
+                    Awaiting Field Reconstruction...
+                  </div>
+                )}
+              </div>
 
               {/* Expedition Info Boards (Density Distribution, Bio Signatures, Ecology & Metrics) */}
               <div className="space-y-3">
@@ -427,9 +509,6 @@ const App: React.FC = () => {
                 {/* METRICS TAB */}
                 {activeTab === 'metrics' && (
                   <div className="animate-in space-y-4">
-                    {/* Paleoclimate D3 Visual Radar Chart */}
-                    <ClimateRadarChart selectedSite={selectedSite} />
-
                     <div className="bg-white p-4 rounded-2xl border border-park-card-border shadow-xs space-y-3">
                       <h3 className="text-[13px] font-rounded font-bold text-park-tree border-b border-park-card-border pb-2 flex items-center justify-between">
                         <span>Vital Statistics • Specimen Metrics</span>
@@ -478,6 +557,17 @@ const App: React.FC = () => {
           )}
         </aside>
       </div>
+
+      {/* Modals */}
+      <DinoComparisonModal 
+        isOpen={isComparisonOpen} 
+        onClose={() => setIsComparisonOpen(false)} 
+        initialDino1={activeQuery || "Tyrannosaurus Rex"}
+      />
+      <DigSiteSimulatorModal 
+        isOpen={isDigSimulatorOpen} 
+        onClose={() => setIsDigSimulatorOpen(false)}
+      />
 
       <style>{`
         .no-scrollbar::-webkit-scrollbar {
