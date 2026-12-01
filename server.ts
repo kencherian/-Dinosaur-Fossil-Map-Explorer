@@ -138,13 +138,13 @@ async function startServer() {
       let response;
       try {
         response = await ai.models.generateContent({
-          model: "models/gemini-3.8-flash",
+          model: "gemini-2.5-flash",
           ...promptConfig,
         });
       } catch (err) {
-        console.warn("models/gemini-3.8-flash attempt failed, falling back to gemini-2.5-flash:", err);
+        console.warn("gemini-2.5-flash attempt failed, falling back to gemini-1.5-flash:", err);
         response = await ai.models.generateContent({
-          model: "gemini-2.5-flash",
+          model: "gemini-1.5-flash",
           ...promptConfig,
         });
       }
@@ -179,7 +179,7 @@ async function startServer() {
       let response;
       try {
         response = await ai.models.generateContent({
-          model: "gemini-3.1-flash-lite-image",
+          model: "gemini-2.5-flash",
           contents: {
             parts: [
               {
@@ -194,22 +194,8 @@ async function startServer() {
           },
         });
       } catch (err) {
-        console.warn("gemini-3.1-flash-lite-image failed, falling back to gemini-2.5-flash-image:", err);
-        response = await ai.models.generateContent({
-          model: "gemini-2.5-flash-image",
-          contents: {
-            parts: [
-              {
-                text: `A highly accurate, scientifically-detailed photorealistic depiction of a single ${taxaName}, shown in full-body profile. The dinosaur exhibits realistic, anatomically correct skin textures, scales, and natural organic colorations based on modern paleontological reconstructions. Set against a completely plain, solid white #ffffff background with no textures, shadows, or environment. No text, labels, or scale figures.`,
-              },
-            ],
-          },
-          config: {
-            imageConfig: {
-              aspectRatio: "1:1",
-            },
-          },
-        });
+        console.warn("Image generation quota reached or failed, returning null for graceful fallback:", err);
+        return res.json({ url: null });
       }
 
       for (const part of response.candidates?.[0]?.content?.parts || []) {
@@ -221,8 +207,8 @@ async function startServer() {
       }
       return res.json({ url: null });
     } catch (error: any) {
-      console.error("[Backend] Error generating taxa blueprint:", error);
-      return res.status(500).json({ error: error.message || "Failed to generate taxa blueprint." });
+      console.warn("[Backend] Error generating taxa blueprint (graceful fallback):", error?.message || error);
+      return res.json({ url: null });
     }
   });
 
