@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { DinoComparisonModal } from './components/DinoComparisonModal';
 import { DigSiteSimulatorModal } from './components/DigSiteSimulatorModal';
+import { LandingPage } from './components/LandingPage';
 
 const TAXA = DINOSAUR_DB.map(d => d.name);
 
@@ -51,6 +52,7 @@ const App: React.FC = () => {
   const [selectedPeriod, setSelectedPeriod] = useState<string>('All');
   const [isComparisonOpen, setIsComparisonOpen] = useState(false);
   const [isDigSimulatorOpen, setIsDigSimulatorOpen] = useState(false);
+  const [hasEntered, setHasEntered] = useState(false);
   
   const currentBlueprintTaxa = useRef<string | null>(null);
 
@@ -142,14 +144,33 @@ const App: React.FC = () => {
 
   const sectionLabelStyle = "text-[12px] font-extrabold text-park-ink tracking-wider mb-2 flex items-center gap-1.5 font-rounded uppercase";
 
+  if (!hasEntered) {
+    return (
+      <LandingPage 
+        onEnter={(taxa) => {
+          setHasEntered(true);
+          if (taxa) {
+            handleQuerySelect(taxa);
+          } else {
+            handleQuerySelect("Tyrannosaurus Rex");
+          }
+        }} 
+      />
+    );
+  }
+
   return (
     <div className="flex flex-col h-screen w-screen bg-park-card text-park-ink font-sans overflow-hidden relative selection:bg-park-land/40">
       
       {/* Top Navigation Bar: Nature Park Guide Styling */}
       <header className="flex-none border-b border-park-card-border bg-[#faf8f2] z-20 flex items-center shadow-xs">
         <div className="px-6 py-3 flex flex-row items-center gap-6 overflow-x-auto no-scrollbar scroll-smooth flex-1">
-          {/* Logo & Brand */}
-          <div className="flex items-center gap-3 pr-4 border-r border-park-card-border flex-none">
+          {/* Logo & Brand (Clickable to return to Landing Page) */}
+          <button 
+            onClick={() => setHasEntered(false)}
+            className="flex items-center gap-3 pr-4 border-r border-park-card-border flex-none group cursor-pointer text-left hover:opacity-80 transition-opacity"
+            title="Return to Landing Page"
+          >
             <div className="w-9 h-9 rounded-2xl bg-park-land/30 border border-park-border-green/40 flex items-center justify-center text-park-tree shadow-xs">
               <DinoIcon className="w-5 h-5 fill-park-tree" />
             </div>
@@ -161,7 +182,7 @@ const App: React.FC = () => {
                 Paleo Field Guide & Area Map
               </span>
             </div>
-          </div>
+          </button>
 
           {/* Period Filter & Taxa Selection Pills */}
           <div className="flex flex-col gap-1.5 flex-none">
